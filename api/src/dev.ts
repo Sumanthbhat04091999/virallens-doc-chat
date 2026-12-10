@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-const { createApp } = await import('./app.js');
+const { createApp } = await import('./create-app.js');
 const { createDefaultDeps } = await import('./bootstrap.js');
 
 const deps = createDefaultDeps();
