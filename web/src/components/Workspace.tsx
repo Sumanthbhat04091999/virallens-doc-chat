@@ -43,6 +43,7 @@ export function Workspace() {
       .me()
       .then(({ user: me }) => {
         if (!active) return;
+        if (!me) return router.replace('/login');
         setUser(me);
         void refresh();
       })

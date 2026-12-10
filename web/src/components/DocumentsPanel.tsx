@@ -60,9 +60,11 @@ function resultText(file: File, result: UploadResult): string {
       ? `${file.name} is now version ${result.version}. Version ${result.replacedVersion} and all of its passages were deleted.`
       : `${file.name} is ready (${plural(result.pageCount, unit)}).`,
   ];
-  if (result.flaggedChunks > 0) {
+  if (result.flaggedChunks === 1) {
+    parts.push('1 passage contains text that looks like instructions to an AI. It is kept as content, flagged, and never followed.');
+  } else if (result.flaggedChunks > 1) {
     parts.push(
-      `${plural(result.flaggedChunks, 'passage')} contain text that looks like instructions to an AI. They are kept as content and flagged, and will never be followed.`,
+      `${plural(result.flaggedChunks, 'passage')} contain text that looks like instructions to an AI. They are kept as content, flagged, and never followed.`,
     );
   }
   if (result.emptyPages > 0) {

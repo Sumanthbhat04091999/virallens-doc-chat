@@ -10,7 +10,9 @@ export function SignedInRedirect() {
   useEffect(() => {
     api
       .me()
-      .then(() => router.replace('/app'))
+      .then(({ user }) => {
+        if (user) router.replace('/app');
+      })
       .catch(() => undefined);
   }, [router]);
   return null;

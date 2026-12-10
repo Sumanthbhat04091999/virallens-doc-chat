@@ -106,7 +106,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const api = {
-  me: () => request<{ user: User }>('/auth/me'),
+  /** The signed-in user, or null. */
+  me: () => request<{ user: User | null }>('/auth/me'),
   signup: (email: string, password: string) => post<{ user: User }>('/auth/signup', { email, password }),
   login: (email: string, password: string) => post<{ user: User }>('/auth/login', { email, password }),
   logout: () => post<void>('/auth/logout'),
