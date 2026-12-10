@@ -1,0 +1,18 @@
+{
+  "name": "virallens-doc-chat",
+  "private": true,
+  "description": "Chat with your documents: every answer cites a verified quote, or says not found.",
+  "scripts": {
+    "setup": "npm install && npm install --prefix api && npm install --prefix web",
+    "dev": "node scripts/dev.mjs",
+    "test": "npm test --prefix api && npm test --prefix web",
+    "check": "npm run typecheck --prefix api && npm test --prefix api && npm run lint --prefix web && npm test --prefix web && npm run build --prefix web",
+    "samples": "node scripts/make-samples.mjs"
+  },
+  "devDependencies": {
+    "pdf-lib": "^1.17.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
