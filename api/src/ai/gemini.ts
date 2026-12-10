@@ -53,11 +53,16 @@ export function createGeminiProvider(config: Config): AiProvider {
   // gemini-embedding-2 rejects task_type; it takes the task as a text prefix instead.
   const usesTextPrefixes = embeddingModel.startsWith('gemini-embedding-2');
 
-  async function post<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
+  /**
+   * Sends one Gemini request. With `patient`, overloads and short per-minute rate limits are retried here;
+   * without it the first failure goes straight back, so the caller can switch to another model instead of waiting.
+   */
+  async function post<T>(path: string, body: unknown, timeoutMs: number, patient = true): Promise<T> {
     const key = config.geminiApiKey;
     if (!key) throw new AiUnavailableError('The AI service is not configured (GEMINI_API_KEY is missing).');
+    const attempts = patient ? 3 : 1;
     let lastError = 'unknown error';
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       if (attempt > 0) await sleep(800 * 2 ** attempt);
       let response: Response;
       try {
@@ -77,7 +82,7 @@ export function createGeminiProvider(config: Config): AiProvider {
       if (response.status === 429) {
         const limit = toRateLimitError(payload);
         // Short per-minute waits are absorbed here; long or daily limits go back to the caller.
-        if (!limit.daily && limit.retryAfterSeconds <= 6 && attempt < 2) {
+        if (!limit.daily && limit.retryAfterSeconds <= 6 && attempt < attempts - 1) {
           await sleep(limit.retryAfterSeconds * 1000);
           continue;
         }
@@ -143,7 +148,9 @@ export function createGeminiProvider(config: Config): AiProvider {
       const models = [config.chatModel, config.chatFallbackModel].filter((m): m is string => Boolean(m));
       let lastError: unknown;
       let rateLimit: AiRateLimitError | undefined;
-      for (const model of models) {
+      for (const [index, model] of models.entries()) {
+        // While another model is left to try, switch to it at once rather than wait on a busy one.
+        const isLastModel = index === models.length - 1;
         try {
           const result = await post<{
             candidates?: Array<{
@@ -163,6 +170,7 @@ export function createGeminiProvider(config: Config): AiProvider {
               },
             },
             90_000,
+            isLastModel,
           );
           const candidate = result.candidates?.[0];
           const text = (candidate?.content?.parts ?? [])
