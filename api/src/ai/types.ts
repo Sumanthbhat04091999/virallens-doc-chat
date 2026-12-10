@@ -32,7 +32,11 @@ export class AiRateLimitError extends Error {
 
 /** The AI provider failed or is not configured. */
 export class AiUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** True when retrying the same request on the same model would fail the same way (e.g. it was rejected). */
+    readonly permanent = false,
+  ) {
     super(message);
     this.name = 'AiUnavailableError';
   }

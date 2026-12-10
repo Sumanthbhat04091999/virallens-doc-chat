@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGeminiProvider } from '../src/ai/gemini.js';
-import { AiRateLimitError } from '../src/ai/types.js';
+import { AiRateLimitError, AiUnavailableError } from '../src/ai/types.js';
 import type { Config } from '../src/config.js';
 
 const config = (chatFallbackModel: string | undefined): Config => ({
@@ -56,7 +56,48 @@ describe('chat model fallback', () => {
     vi.stubGlobal('fetch', fetch);
     const result = await createGeminiProvider(config('fallback-model')).generateJson(input);
     expect(result.model).toBe('fallback-model');
-    expect(warnings).toEqual([expect.stringContaining('main-model:generateContent: no response within 25000 ms')]);
+    expect(warnings).toEqual([expect.stringContaining('main-model:generateContent: no response within 20000 ms')]);
+  });
+
+  it('goes back to the main model after a pause when both models are overloaded', async () => {
+    vi.useFakeTimers();
+    const overloaded = () => reply(503, { error: { message: 'high demand' } });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(overloaded())
+      .mockResolvedValueOnce(overloaded())
+      .mockResolvedValueOnce(answer());
+    vi.stubGlobal('fetch', fetch);
+    const pending = createGeminiProvider(config('fallback-model')).generateJson(input);
+    await vi.runAllTimersAsync();
+    expect((await pending).model).toBe('main-model');
+    expect(modelsCalled(fetch)).toEqual(['main-model', 'fallback-model', 'main-model']);
+  });
+
+  it('gives up after three rounds and reports the service as unavailable', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn().mockImplementation(async () => reply(503, { error: { message: 'high demand' } }));
+    vi.stubGlobal('fetch', fetch);
+    const pending = createGeminiProvider(config('fallback-model'))
+      .generateJson(input)
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBeInstanceOf(AiUnavailableError);
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
+  it('stops trying a model that rejects the request', async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(reply(400, { error: { message: 'bad field' } }))
+      .mockResolvedValueOnce(reply(503, { error: { message: 'high demand' } }))
+      .mockResolvedValueOnce(answer());
+    vi.stubGlobal('fetch', fetch);
+    const pending = createGeminiProvider(config('fallback-model')).generateJson(input);
+    await vi.runAllTimersAsync();
+    expect((await pending).model).toBe('fallback-model');
+    expect(modelsCalled(fetch)).toEqual(['main-model', 'fallback-model', 'fallback-model']);
   });
 
   it('switches at once when the main model is overloaded', async () => {
@@ -70,7 +111,7 @@ describe('chat model fallback', () => {
     expect(modelsCalled(fetch)).toEqual(['main-model', 'fallback-model']);
   });
 
-  it('waits out a short rate limit on the last model left', async () => {
+  it('tries the only model again after a pause when it is rate limited', async () => {
     vi.useFakeTimers();
     const fetch = vi.fn().mockResolvedValueOnce(rateLimited('2s')).mockResolvedValueOnce(answer());
     vi.stubGlobal('fetch', fetch);

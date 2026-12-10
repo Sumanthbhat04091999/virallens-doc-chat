@@ -11,7 +11,38 @@ const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 /** batchEmbedContents accepts at most 100 inputs per call. */
 const EMBED_BATCH = 100;
 
+/** Rounds of chat attempts (each tries every model once) and the time after which no new attempt starts. */
+const CHAT_ROUNDS = 3;
+const CHAT_DEADLINE_MS = 45_000;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface GenerateResponse {
+  candidates?: Array<{
+    finishReason?: string;
+    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+  }>;
+  promptFeedback?: { blockReason?: string };
+}
+
+/** Reads the JSON answer from a generateContent response, skipping any thought parts. */
+function answerJson(result: GenerateResponse): unknown {
+  const candidate = result.candidates?.[0];
+  const text = (candidate?.content?.parts ?? [])
+    .filter((part) => !part.thought && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('');
+  if (!text) {
+    // Blocked or cut off: the same prompt would fail the same way on this model.
+    const reason = candidate?.finishReason ?? result.promptFeedback?.blockReason ?? 'unknown';
+    throw new AiUnavailableError(`The AI returned no answer (${reason}).`, true);
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new AiUnavailableError('The AI returned malformed output.');
+  }
+}
 
 interface GeminiErrorPayload {
   error?: {
@@ -99,7 +130,7 @@ export function createGeminiProvider(config: Config): AiProvider {
       }
       fail(`HTTP ${response.status}: ${payload?.error?.message ?? response.statusText}`);
       if (response.status >= 500) continue; // overloaded or transient: retry
-      throw new AiUnavailableError(`AI request failed (${lastError})`);
+      throw new AiUnavailableError(`AI request failed (${lastError})`, true);
     }
     throw new AiUnavailableError(`AI service unavailable (${lastError})`);
   }
@@ -156,56 +187,38 @@ export function createGeminiProvider(config: Config): AiProvider {
 
     async generateJson({ system, prompt, schema }: GenerateJsonInput) {
       const models = [config.chatModel, config.chatFallbackModel].filter((m): m is string => Boolean(m));
-      let lastError: unknown;
-      let rateLimit: AiRateLimitError | undefined;
-      for (const [index, model] of models.entries()) {
-        // While another model is left to try, switch to it at once rather than wait on a busy one.
-        const isLastModel = index === models.length - 1;
-        try {
-          const result = await post<{
-            candidates?: Array<{
-              finishReason?: string;
-              content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-            }>;
-            promptFeedback?: { blockReason?: string };
-          }>(
-            `models/${model}:generateContent`,
-            {
-              systemInstruction: { parts: [{ text: system }] },
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              generationConfig: {
-                responseMimeType: 'application/json',
-                responseJsonSchema: schema,
-                maxOutputTokens: 8192,
-              },
-            },
-            // Answers normally take 2-5 s. Give up on a stuck model sooner while another one can take over.
-            isLastModel ? 60_000 : 25_000,
-            isLastModel,
-          );
-          const candidate = result.candidates?.[0];
-          const text = (candidate?.content?.parts ?? [])
-            .filter((part) => !part.thought && typeof part.text === 'string')
-            .map((part) => part.text)
-            .join('');
-          if (!text) {
-            const reason = candidate?.finishReason ?? result.promptFeedback?.blockReason ?? 'unknown';
-            throw new AiUnavailableError(`The AI returned no answer (${reason}).`);
-          }
+      const request = {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema, maxOutputTokens: 8192 },
+      };
+      // On the free tier both models are sometimes overloaded ("high demand") at the same moment, and a try a few
+      // seconds later usually works. So each round tries every model once without waiting on any of them, and the
+      // rounds are spaced out. A model is dropped only when its daily quota is used up or it rejects the request.
+      const deadline = Date.now() + CHAT_DEADLINE_MS;
+      const lastErrors = new Map<string, AiRateLimitError | AiUnavailableError>();
+      const dropped = new Set<string>();
+      for (let round = 0; round < CHAT_ROUNDS; round++) {
+        if (round > 0) await sleep(1500 * 2 ** (round - 1));
+        for (const model of models) {
+          if (dropped.has(model) || Date.now() >= deadline) continue;
           try {
-            return { json: JSON.parse(text) as unknown, model };
-          } catch {
-            throw new AiUnavailableError('The AI returned malformed output.');
+            // Answers normally take 2-5 s, so a model that hasn't answered in 20 s is treated as stuck.
+            const result = await post<GenerateResponse>(`models/${model}:generateContent`, request, 20_000, false);
+            return { json: answerJson(result), model };
+          } catch (error) {
+            if (!(error instanceof AiRateLimitError || error instanceof AiUnavailableError)) throw error;
+            lastErrors.set(model, error);
+            if (error instanceof AiRateLimitError ? error.daily : error.permanent) dropped.add(model);
           }
-        } catch (error) {
-          lastError = error;
-          if (error instanceof AiRateLimitError) rateLimit = error;
-          // Rate limited or failing: try the fallback model, if there is one.
-          if (error instanceof AiRateLimitError || error instanceof AiUnavailableError) continue;
-          throw error;
         }
+        if (dropped.size === models.length) break;
       }
-      throw rateLimit ?? lastError;
+      // Report a rate limit only when it is what stopped every model; otherwise the service is just busy.
+      const errors = [...lastErrors.values()];
+      const limits = errors.filter((e): e is AiRateLimitError => e instanceof AiRateLimitError);
+      if (limits.length > 0 && limits.length === errors.length) throw limits.find((e) => !e.daily) ?? limits[0];
+      throw errors.find((e) => e instanceof AiUnavailableError) ?? new AiUnavailableError('No chat model is configured.');
     },
   };
 }
