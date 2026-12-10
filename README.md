@@ -143,8 +143,9 @@ prompt.
   docs. It recorded its decisions and its own mistakes in [NOTES.md](NOTES.md) as it went. It read the brief
   through a Gmail connector, set up and deployed through Vercel's MCP server and an in-app browser, and pushed to
   GitHub with git.
-- **Me:** the prompt below, signing in to GitHub, Vercel and Google, pasting the Gemini key into Vercel myself (the
-  assistant never saw it), testing the live app and recording the demo.
+- **Me:** the prompt below, signing in to GitHub, Vercel and Google, accepting Google AI Studio's terms, saving the
+  Gemini key in Vercel myself (Claude Code created the key but never entered it anywhere), testing the live app and
+  recording the demo.
 
 **Rules:** [CLAUDE.md](CLAUDE.md) holds the six product rules (no unsourced answers, private by default, new version
 replaces old, documents are untrusted data, delete means gone, one secret) and the engineering rules. Claude Code
