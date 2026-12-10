@@ -34,44 +34,43 @@ export function normalizeForMatch(text: string): string {
     .trim();
 }
 
-const words = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Letters and digits only: ignores case, spacing, punctuation, table pipes and PDF hyphenation. */
+const squash = (text: string) => normalizeForMatch(text).replace(/[^\p{L}\p{N}]+/gu, '');
 
-/** Length of the longest common subsequence of two word lists (order-preserving match). */
-function lcsLength(a: string[], b: string[]): number {
-  let previous = new Array<number>(b.length + 1).fill(0);
-  for (const wordA of a) {
-    const current = new Array<number>(b.length + 1).fill(0);
-    for (let j = 0; j < b.length; j++) {
-      current[j + 1] = wordA === b[j] ? previous[j]! + 1 : Math.max(previous[j + 1]!, current[j]!);
-    }
-    previous = current;
+/**
+ * True if `quote` really comes from `passage`. The comparison ignores formatting but not words:
+ * every letter and digit must match, so "three days" never verifies against "two days".
+ * "..." may skip text between fragments, as long as each fragment is substantial and in order.
+ */
+export function quoteIsSupported(quote: string, passage: string): boolean {
+  const fragments = quote
+    .split(/\[\s*(?:\.\.\.|…)\s*\]|\.\.\.|…/)
+    .map(squash)
+    .filter(Boolean);
+  const total = fragments.reduce((sum, fragment) => sum + fragment.length, 0);
+  if (total < 5 || (fragments.length > 1 && fragments.some((fragment) => fragment.length < 6))) return false;
+
+  const haystack = squash(passage);
+  let from = 0;
+  for (const fragment of fragments) {
+    const at = haystack.indexOf(fragment, from);
+    if (at < 0) return false;
+    from = at + fragment.length;
   }
-  return previous[b.length]!;
+  return true;
 }
 
-/** True if `quote` really comes from `passage`: verbatim, or near-verbatim with the words in order. */
-export function quoteIsSupported(quote: string, passage: string): boolean {
-  const q = normalizeForMatch(quote).replace(/^["'\s.…]+|["'\s.…]+$/g, '');
-  const p = normalizeForMatch(passage);
-  if (q.length < 4) return false;
+const NUMBER = /\d[\d,]*(?:\.\d+)?/g;
+const numbersIn = (text: string) => new Set((text.match(NUMBER) ?? []).map((n) => n.replace(/,/g, '')));
 
-  // Verbatim, allowing "..." to skip text between fragments (each fragment must be substantial).
-  const fragments = q.split(/\s*(?:\.\.\.|…)\s*/).filter(Boolean);
-  if (fragments.length === 1 || fragments.every((fragment) => fragment.length >= 8)) {
-    let from = 0;
-    const allFound = fragments.every((fragment) => {
-      const at = p.indexOf(fragment, from);
-      if (at < 0) return false;
-      from = at + fragment.length;
-      return true;
-    });
-    if (allFound) return true;
-  }
-
-  // Near-verbatim: at least 85% of the quote's words appear in the passage in the same order.
-  const quoteWords = words(q);
-  if (quoteWords.length < 6) return false;
-  return lcsLength(quoteWords, words(p)) / quoteWords.length >= 0.85;
+/**
+ * Numbers in the answer that appear in none of the cited passages (often calculated, sometimes
+ * wrong). The user is told to check them; citation markers are ignored.
+ */
+export function unsupportedNumbers(answer: string, citedPassages: string[]): string[] {
+  const known = new Set(citedPassages.flatMap((passage) => [...numbersIn(passage)]));
+  const inAnswer = numbersIn(answer.replace(/\[\s*S?\d+(?:\s*[,;]\s*S?\d+)*\s*\]/gi, ' '));
+  return [...inAnswer].filter((n) => !known.has(n));
 }
 
 export interface VerifiedCitation {
@@ -89,6 +88,8 @@ export interface VerifiedAnswer {
   citations: VerifiedCitation[];
   /** Citations the model made that did not check out. */
   dropped: number;
+  /** Numbers in the answer that are not in any cited passage. */
+  uncheckedNumbers: string[];
 }
 
 // "[S1]", "[S1, S3]"; the S is required so bracketed text like "[2023]" is left alone.
@@ -99,7 +100,13 @@ const sourceIndex = (id: string) => {
 };
 
 export function verifyAnswer(model: ModelAnswer, passages: { content: string }[]): VerifiedAnswer {
-  const notFound = (dropped: number): VerifiedAnswer => ({ status: 'not_found', answer: '', citations: [], dropped });
+  const notFound = (dropped: number): VerifiedAnswer => ({
+    status: 'not_found',
+    answer: '',
+    citations: [],
+    dropped,
+    uncheckedNumbers: [],
+  });
   if (model.status === 'not_found' || !model.answer.trim()) return notFound(0);
 
   // 1. Keep only citations whose quote is found in the passage they point to (first quote per passage).
@@ -150,5 +157,9 @@ export function verifyAnswer(model: ModelAnswer, passages: { content: string }[]
     missing: model.status === 'partial' ? model.missing?.trim() || undefined : undefined,
     citations,
     dropped,
+    uncheckedNumbers: unsupportedNumbers(
+      model.answer,
+      citations.map((citation) => passages[citation.passageIndex]!.content),
+    ),
   };
 }

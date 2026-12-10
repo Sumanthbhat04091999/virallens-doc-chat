@@ -88,7 +88,7 @@ export function chatRoutes(deps: Deps): Router {
     const parsed = parseModelAnswer(json);
     const verified = parsed
       ? verifyAnswer(parsed, passages)
-      : { status: 'not_found' as const, answer: '', citations: [], dropped: 0, missing: undefined };
+      : { status: 'not_found' as const, answer: '', citations: [], dropped: 0, missing: undefined, uncheckedNumbers: [] };
 
     if (verified.status === 'not_found') {
       res.json({
@@ -104,6 +104,13 @@ export function chatRoutes(deps: Deps): Router {
       return;
     }
 
+    if (verified.uncheckedNumbers.length > 0) {
+      notices.push(
+        `These figures are not written in the cited passages (they may be calculated): ${verified.uncheckedNumbers
+          .slice(0, 5)
+          .join(', ')}. Check them against the sources.`,
+      );
+    }
     res.json({
       status: verified.status,
       answer: verified.answer,

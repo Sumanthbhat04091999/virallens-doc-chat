@@ -78,3 +78,11 @@ tier, where content is not used.
 2. **Wrong import path for the pgvector extension in PGlite.** The assistant imported
    `@electric-sql/pglite/vector`, which no longer exists. In PGlite 0.6 the extension moved to its own
    package (`@electric-sql/pglite-pgvector`). Caught by the first test run failing to resolve the module.
+3. **A "forgiving" quote check that let wrong facts through.** This is the one that matters most. The
+   assistant's first citation verifier accepted a quote if 85% of its words appeared in the passage in
+   order, to tolerate small formatting differences. A unit test written to check altered facts failed:
+   the quote "Employees may work remotely up to **three** days per week" verified against a passage saying
+   "**two** days", because 9 of 10 words matched. The fuzzy fallback was the exact hole the feature exists
+   to close. It now compares every letter and digit and ignores only case, spacing, punctuation and table
+   pipes, so formatting can differ but words can't. I also added a check that flags numbers in an answer
+   that appear in none of its cited passages.
