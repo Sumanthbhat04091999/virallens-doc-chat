@@ -62,7 +62,7 @@ describe('auth', () => {
 
     const logout = await agent.post('/api/auth/logout').send({});
     expect(logout.status).toBe(204);
-    expect((await agent.get('/api/auth/me')).status).toBe(401);
+    expect((await agent.get('/api/auth/me')).body).toEqual({ user: null });
   });
 
   it('rejects duplicate emails, wrong passwords and weak passwords', async () => {
@@ -261,7 +261,7 @@ describe('documents and chat', () => {
       [doc.documentId],
     );
     expect(counts.rows[0]).toEqual({ users: 0, chunks: 0 });
-    expect((await agent.get('/api/auth/me')).status).toBe(401);
+    expect((await agent.get('/api/auth/me')).body).toEqual({ user: null });
   });
 
   it('enforces the daily question limit', async () => {

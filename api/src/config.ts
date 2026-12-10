@@ -43,7 +43,7 @@ export function loadConfig(): Config {
         ? undefined
         : process.env.GEMINI_CHAT_FALLBACK_MODEL || 'gemini-3.5-flash-lite',
     embeddingModel: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2',
-    isProduction: process.env.NODE_ENV === 'production',
+    isProduction: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
     limits: {
       questionsPerDay: positiveInt('LIMIT_QUESTIONS_PER_DAY', 100),
       chunksPerDay: positiveInt('LIMIT_CHUNKS_PER_DAY', 5000),

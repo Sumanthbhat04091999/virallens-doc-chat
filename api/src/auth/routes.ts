@@ -4,7 +4,7 @@ import type { Deps } from '../deps.js';
 import { HttpError } from '../http.js';
 import { currentUser, readSessionToken, requireUser } from './middleware.js';
 import { dummyHash, hashPassword, verifyPassword } from './password.js';
-import { cookieOptions, createSession, deleteSession, SESSION_COOKIE } from './sessions.js';
+import { cookieOptions, createSession, deleteSession, findSessionUser, SESSION_COOKIE } from './sessions.js';
 
 const email = z
   .string()
@@ -81,8 +81,12 @@ export function authRoutes(deps: Deps): Router {
     res.status(204).end();
   });
 
-  router.get('/me', requireUser(deps), (_req, res) => {
-    res.json({ user: currentUser(res) });
+  /** Who is signed in. Answers 200 with user: null when nobody is, so pages can check quietly. */
+  router.get('/me', async (req, res) => {
+    const token = readSessionToken(req.cookies);
+    const user = token ? await findSessionUser(db, token) : null;
+    if (token && !user) res.clearCookie(SESSION_COOKIE, cookieOptions(deps.config.isProduction));
+    res.json({ user });
   });
 
   /** Deletes the account and, through ON DELETE CASCADE, every document, passage and session. */
