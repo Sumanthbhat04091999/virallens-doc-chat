@@ -28,3 +28,6 @@ Thumbs.db
 # editor
 .vscode/
 .idea/
+
+# pdf.js worker, CMaps and fonts (copied from node_modules before dev/build)
+web/public/pdfjs/
