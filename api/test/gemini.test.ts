@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGeminiProvider } from '../src/ai/gemini.js';
 import { AiRateLimitError } from '../src/ai/types.js';
 import type { Config } from '../src/config.js';
@@ -20,13 +20,20 @@ const rateLimited = (retryDelay: string) =>
   reply(429, {
     error: { message: 'quota', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay }] },
   });
-const input = { system: 'system', prompt: 'prompt', schema: {} };
+const input = { system: 'SYSTEM-RULES', prompt: 'QUESTION-AND-DOCUMENT-TEXT', schema: {} };
 const modelsCalled = (fetch: ReturnType<typeof vi.fn>) =>
   fetch.mock.calls.map(([url]) => /models\/([^:]+):/.exec(String(url))?.[1]);
+
+let warnings: string[] = [];
+beforeEach(() => {
+  warnings = [];
+  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void warnings.push(args.join(' ')));
+});
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('chat model fallback', () => {
@@ -38,6 +45,18 @@ describe('chat model fallback', () => {
     expect(result).toEqual({ json: { status: 'answered' }, model: 'fallback-model' });
     expect(modelsCalled(fetch)).toEqual(['main-model', 'fallback-model']);
     expect(Date.now() - started).toBeLessThan(1000);
+    // The failure is logged with the model, but never with the prompt.
+    expect(warnings).toEqual([expect.stringContaining('main-model:generateContent: rate limited')]);
+    expect(warnings.join(' ')).not.toMatch(/QUESTION-AND-DOCUMENT-TEXT|SYSTEM-RULES/);
+  });
+
+  it('switches at once when the main model does not answer in time', async () => {
+    const timeout = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    const fetch = vi.fn().mockRejectedValueOnce(timeout).mockResolvedValueOnce(answer());
+    vi.stubGlobal('fetch', fetch);
+    const result = await createGeminiProvider(config('fallback-model')).generateJson(input);
+    expect(result.model).toBe('fallback-model');
+    expect(warnings).toEqual([expect.stringContaining('main-model:generateContent: no response within 25000 ms')]);
   });
 
   it('switches at once when the main model is overloaded', async () => {

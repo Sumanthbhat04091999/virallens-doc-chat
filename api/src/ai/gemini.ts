@@ -61,9 +61,16 @@ export function createGeminiProvider(config: Config): AiProvider {
     const key = config.geminiApiKey;
     if (!key) throw new AiUnavailableError('The AI service is not configured (GEMINI_API_KEY is missing).');
     const attempts = patient ? 3 : 1;
+    // Only the model, method and outcome are logged: request bodies hold document text and questions.
+    const call = path.replace(/^models\//, '');
     let lastError = 'unknown error';
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      if (attempt > 0) await sleep(800 * 2 ** attempt);
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      if (attempt > 1) await sleep(800 * 2 ** (attempt - 1));
+      const started = Date.now();
+      const fail = (reason: string) => {
+        lastError = `${call}: ${reason}`.slice(0, 300);
+        console.warn(`Gemini ${lastError} (attempt ${attempt} of ${attempts}, ${Date.now() - started} ms)`);
+      };
       let response: Response;
       try {
         response = await fetch(`${BASE_URL}/${path}`, {
@@ -72,23 +79,25 @@ export function createGeminiProvider(config: Config): AiProvider {
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(timeoutMs),
         });
+        if (response.ok) return (await response.json()) as T;
       } catch (error) {
-        lastError = error instanceof Error ? error.message : String(error);
+        const timedOut = error instanceof Error && error.name === 'TimeoutError';
+        fail(timedOut ? `no response within ${timeoutMs} ms` : error instanceof Error ? error.message : String(error));
         continue;
       }
-      if (response.ok) return (await response.json()) as T;
 
       const payload = (await response.json().catch(() => undefined)) as GeminiErrorPayload | undefined;
       if (response.status === 429) {
         const limit = toRateLimitError(payload);
+        fail(limit.daily ? 'daily quota used up' : `rate limited, retry in ${limit.retryAfterSeconds} s`);
         // Short per-minute waits are absorbed here; long or daily limits go back to the caller.
-        if (!limit.daily && limit.retryAfterSeconds <= 6 && attempt < attempts - 1) {
+        if (!limit.daily && limit.retryAfterSeconds <= 6 && attempt < attempts) {
           await sleep(limit.retryAfterSeconds * 1000);
           continue;
         }
         throw limit;
       }
-      lastError = `HTTP ${response.status}: ${payload?.error?.message ?? response.statusText}`.slice(0, 300);
+      fail(`HTTP ${response.status}: ${payload?.error?.message ?? response.statusText}`);
       if (response.status >= 500) continue; // overloaded or transient: retry
       throw new AiUnavailableError(`AI request failed (${lastError})`);
     }
@@ -137,7 +146,8 @@ export function createGeminiProvider(config: Config): AiProvider {
           ...(usesTextPrefixes ? {} : { taskType: 'RETRIEVAL_QUERY' }),
           outputDimensionality: EMBEDDING_DIMENSIONS,
         },
-        30_000,
+        // One short query normally takes well under a second; a stuck call is retried rather than waited on.
+        10_000,
       );
       const values = result.embedding?.values;
       if (values?.length !== EMBEDDING_DIMENSIONS) throw new AiUnavailableError('Unexpected embedding size.');
@@ -169,7 +179,8 @@ export function createGeminiProvider(config: Config): AiProvider {
                 maxOutputTokens: 8192,
               },
             },
-            90_000,
+            // Answers normally take 2-5 s. Give up on a stuck model sooner while another one can take over.
+            isLastModel ? 60_000 : 25_000,
             isLastModel,
           );
           const candidate = result.candidates?.[0];
