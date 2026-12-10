@@ -31,20 +31,21 @@ const passageView = (passage: RetrievedPassage) => ({
   flagged: passage.flagged,
 });
 
-/** Says where instruction-like text was found among the passages searched, so the notice makes sense on its own. */
-function flaggedNotices(passages: RetrievedPassage[]): string[] {
-  const places = [
-    ...new Set(
-      passages.filter((p) => p.flagged).map((p) => `${p.documentName}, ${locatorLabel(p.locatorKind, p.page)}`),
-    ),
-  ];
-  if (places.length === 0) return [];
-  const shown = places.slice(0, 3).join('; ') + (places.length > 3 ? '; and others' : '');
-  return [
-    places.length === 1
-      ? `A passage searched for this answer (${shown}) contains text that looks like instructions to an AI. It was treated as document content and not followed.`
-      : `Passages searched for this answer (${shown}) contain text that looks like instructions to an AI. They were treated as document content and not followed.`,
-  ];
+/**
+ * Where instruction-like text was found among the passages searched, one entry per place. The web app
+ * words the notice, and drops a place when its document is deleted.
+ */
+function flaggedPlaces(passages: RetrievedPassage[]) {
+  const places = new Map<string, { documentId: string; documentName: string; locator: string }>();
+  for (const passage of passages.filter((p) => p.flagged)) {
+    const locator = locatorLabel(passage.locatorKind, passage.page);
+    places.set(`${passage.documentId} ${locator}`, {
+      documentId: passage.documentId,
+      documentName: passage.documentName,
+      locator,
+    });
+  }
+  return [...places.values()];
 }
 
 export function chatRoutes(deps: Deps): Router {
@@ -70,7 +71,7 @@ export function chatRoutes(deps: Deps): Router {
       return count;
     });
     if (liveVersions === 0) {
-      res.json({ status: 'no_documents', answer: '', citations: [], closest: [], notices: [] });
+      res.json({ status: 'no_documents', answer: '', citations: [], closest: [], flagged: [], notices: [] });
       return;
     }
 
@@ -87,9 +88,10 @@ export function chatRoutes(deps: Deps): Router {
       }),
     );
 
-    const notices = flaggedNotices(passages);
+    const flagged = flaggedPlaces(passages);
+    const notices: string[] = [];
     if (passages.length === 0) {
-      res.json({ status: 'not_found', answer: '', citations: [], closest: [], notices });
+      res.json({ status: 'not_found', answer: '', citations: [], closest: [], flagged, notices });
       return;
     }
 
@@ -111,6 +113,7 @@ export function chatRoutes(deps: Deps): Router {
         answer: '',
         citations: [],
         closest: passages.slice(0, 3).map(passageView),
+        flagged,
         notices,
         model,
       });
@@ -134,6 +137,7 @@ export function chatRoutes(deps: Deps): Router {
         ...passageView(passages[citation.passageIndex]!),
       })),
       closest: [],
+      flagged,
       notices,
       model,
     });

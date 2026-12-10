@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import type { ChatResponse, Citation, Passage } from '@/lib/api';
+import type { ChatResponse, Citation, FlaggedPlace, Passage } from '@/lib/api';
 import { findQuote } from '@/lib/highlight';
 
 /** documentId -> live version number (null while a document has no live version yet). */
@@ -124,7 +124,23 @@ function AnswerText({ text, count, onCite }: { text: string; count: number; onCi
   );
 }
 
-function Notices({ notices }: { notices: string[] }) {
+/** Says where instruction-like text was found among the passages searched, so the notice makes sense on its own. */
+function flaggedNotice(places: FlaggedPlace[] = []): string[] {
+  if (places.length === 0) return [];
+  const shown =
+    places
+      .slice(0, 3)
+      .map((place) => `${place.documentName}, ${place.locator}`)
+      .join('; ') + (places.length > 3 ? '; and others' : '');
+  return [
+    places.length === 1
+      ? `A passage searched for this answer (${shown}) contains text that looks like instructions to an AI. It was treated as document content and not followed.`
+      : `Passages searched for this answer (${shown}) contain text that looks like instructions to an AI. They were treated as document content and not followed.`,
+  ];
+}
+
+function Notices({ response }: { response: ChatResponse }) {
+  const notices = [...flaggedNotice(response.flagged), ...response.notices];
   if (notices.length === 0) return null;
   return (
     <ul className="mt-3 space-y-1">
@@ -177,7 +193,7 @@ export function AnswerView({ response, live }: { response: ChatResponse; live: L
             </div>
           </details>
         )}
-        <Notices notices={response.notices} />
+        <Notices response={response} />
       </div>
     );
   }
@@ -193,7 +209,7 @@ export function AnswerView({ response, live }: { response: ChatResponse; live: L
             : 'Part of the question isn’t covered by your documents.'}
         </p>
       )}
-      <Notices notices={response.notices} />
+      <Notices response={response} />
       <div className="mt-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
           Sources · each quote checked word for word

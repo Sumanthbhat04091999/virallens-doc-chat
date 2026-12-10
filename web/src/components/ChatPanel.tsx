@@ -37,6 +37,12 @@ function citesAny(response: ChatResponse | undefined, ids: ReadonlySet<string>):
   return [...response.citations, ...response.closest].some((source) => ids.has(source.documentId));
 }
 
+/** An answer that only searched a deleted document stays, but stops naming it in its notice. */
+function withoutDocuments(response: ChatResponse, ids: ReadonlySet<string>): ChatResponse {
+  if (!response.flagged?.some((place) => ids.has(place.documentId))) return response;
+  return { ...response, flagged: response.flagged.filter((place) => !ids.has(place.documentId)) };
+}
+
 /**
  * Chat state. It lives only in memory: nothing is stored on the server or in the browser, and
  * answers that quote a deleted document are dropped as soon as the deletion is seen.
@@ -56,7 +62,7 @@ export function useChat(onSignedOut: () => void) {
       const response = await api.ask(question, history, scope ? [scope.id] : undefined);
       // The document may have been deleted while the answer was on its way.
       if (citesAny(response, deleted.current)) update(id, { status: 'removed' });
-      else update(id, { status: 'done', response });
+      else update(id, { status: 'done', response: withoutDocuments(response, deleted.current) });
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         onSignedOut();
@@ -78,7 +84,11 @@ export function useChat(onSignedOut: () => void) {
     for (const id of ids) deleted.current.add(id);
     const gone = new Set(ids);
     setMessages((list) =>
-      list.map((m) => (citesAny(m.response, gone) ? { ...m, status: 'removed', response: undefined } : m)),
+      list.map((m) => {
+        if (citesAny(m.response, gone)) return { ...m, status: 'removed', response: undefined };
+        const response = m.response && withoutDocuments(m.response, gone);
+        return response === m.response ? m : { ...m, response };
+      }),
     );
   }, []);
 

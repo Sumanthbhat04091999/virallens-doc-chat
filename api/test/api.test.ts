@@ -229,7 +229,9 @@ describe('documents and chat', () => {
 
     ai.prompts.length = 0;
     const res = await ask(agent, 'What are the payment terms?');
-    expect(res.body.notices.join(' ')).toMatch(/\(vendor\.pdf, page 1\) contains text that looks like instructions to an AI/);
+    expect(res.body.flagged).toEqual([
+      { documentId: list.body.documents[0].id, documentName: 'vendor.pdf', locator: 'page 1' },
+    ]);
     expect(ai.prompts[0]).toMatch(/<source id="S1"[^>]*warning=/);
   });
 

@@ -240,6 +240,10 @@ export function DocumentsPanel({
     try {
       await api.deleteDocument(doc.id);
       onDeleted(doc.id);
+      // Finished upload messages would still name a document that no longer exists.
+      setJobs((list) =>
+        list.filter((job) => job.state === 'queued' || job.state === 'running' || (job.documentId ?? job.replace?.id) !== doc.id),
+      );
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return onSignedOut();
       if (!(error instanceof ApiError && error.status === 404)) {

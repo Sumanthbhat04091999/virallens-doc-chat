@@ -54,6 +54,13 @@ export interface Citation extends Passage {
   quote: string;
 }
 
+/** A place among the passages searched for an answer that holds instruction-like text. */
+export interface FlaggedPlace {
+  documentId: string;
+  documentName: string;
+  locator: string;
+}
+
 export interface ChatResponse {
   status: 'answered' | 'partial' | 'not_found' | 'no_documents';
   reason?: 'unverified' | 'not_in_documents';
@@ -61,6 +68,7 @@ export interface ChatResponse {
   missing?: string;
   citations: Citation[];
   closest: Passage[];
+  flagged?: FlaggedPlace[];
   notices: string[];
   model?: string;
 }
