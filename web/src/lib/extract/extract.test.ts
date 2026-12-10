@@ -27,6 +27,39 @@ describe('layoutPage', () => {
     expect(layoutPage(items)).toBe('| Plan | Price | Seats |\n| Basic | $10 | 1 |\n| Pro | $49 | 10 |');
   });
 
+  it('splits a right-aligned column from a left-aligned one that starts close after it', () => {
+    // "Carry" is right-aligned to x=300 and "Notice" starts at x=310: 10 pt apart, under the 12 pt cell gap.
+    const cell = (str: string, x: number, y: number, width: number): PositionedText => ({ str, x, y, width, fontSize: 10 });
+    const items = [
+      cell('Type', 50, 700, 20),
+      cell('Carry', 270, 700, 30),
+      cell('Notice', 310, 700, 30),
+      cell('Annual', 50, 686, 30),
+      cell('up to 5 days', 245, 686, 55),
+      cell('2 weeks', 310, 686, 35),
+      cell('Sick', 50, 672, 20),
+      cell('none', 280, 672, 20),
+      cell('same day', 310, 672, 40),
+    ];
+    expect(layoutPage(items)).toBe(
+      '| Type | Carry | Notice |\n| Annual | up to 5 days | 2 weeks |\n| Sick | none | same day |',
+    );
+  });
+
+  it('keeps words together when only one row has a gap there', () => {
+    const cell = (str: string, x: number, y: number, width: number): PositionedText => ({ str, x, y, width, fontSize: 10 });
+    const items = [
+      cell('Item', 50, 700, 20),
+      cell('Notes', 200, 700, 25),
+      cell('Licence', 50, 686, 35),
+      cell('billed', 200, 686, 28),
+      cell('yearly', 234, 686, 30),
+      cell('Support', 50, 672, 35),
+      cell('included', 200, 672, 40),
+    ];
+    expect(layoutPage(items)).toBe('| Item | Notes |\n| Licence | billed yearly |\n| Support | included |');
+  });
+
   it('joins words on a line and separates paragraphs', () => {
     const items = [
       word('Hello', 50, 700),

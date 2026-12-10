@@ -54,7 +54,9 @@ silently miss the right passage. If libraries grow large, add HNSW with pgvector
 ### Tables keep their headers
 The browser extractor rebuilds PDF table rows from text positions and emits them as `| a | b | c |` rows.
 The chunker never splits a row, and when a table runs into a new passage it repeats the header row, so a
-number like "$49" keeps the column name ("Price") that gives it meaning.
+number like "$49" keeps the column name ("Price") that gives it meaning. A gap wider than 1.2 em always
+starts a new cell. Inside a table, a narrower gap (over half an em) also does when most rows have text
+starting at that same x, because that is a column's left edge (see mistake 7).
 
 ### Models
 Chat: `gemini-3.5-flash-lite`, which the free tier allows 15 requests a minute and 500 a day.
@@ -129,3 +131,11 @@ commit through Vercel's API instead of on every push.
    printing which model answered each live question. The fix was to make `gemini-3.5-flash-lite` (500 a day)
    the main model. The same testing showed that short 503 "high demand" spells, not quotas, were the everyday
    failure, and that a second model didn't help with them. That led to the retry rounds described under Models.
+7. **Table columns merged when a right-aligned column met a left-aligned one.** The extractor started a new
+   cell only at gaps wider than 1.2 em. A right-aligned number followed by a left-aligned word sits only the
+   two cell paddings apart (10 pt at 9.5 pt text), so four sample tables lost a column: "6,500 night" instead of
+   "6,500 | night", and the leave table's header read "Carry forward Notice needed". Answers were still right,
+   so the earlier checks, which looked at answers, missed it. It showed up in the quoted passages during the
+   click-through on the live site. The fix splits at narrower gaps only where most rows of the table start
+   text at the same x. Re-extracting all four sample PDFs changed exactly those four tables and left the
+   annual report's identical.
