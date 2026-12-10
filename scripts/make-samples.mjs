@@ -88,6 +88,8 @@ class Writer {
         const col = columns[i];
         const text = String(cell);
         const w = font.widthOfTextAtSize(text, size);
+        // Text wider than its column would be drawn over the next cell, for readers and extractors alike.
+        if (w > col.width - 10) throw new Error(`"${text}" (${w.toFixed(1)} pt) does not fit its ${col.width} pt column`);
         const tx = col.align === 'right' ? x + col.width - 6 - w : x + 4;
         this.page.drawText(text, { x: tx, y: this.y + 5, size, font });
         x += col.width;
@@ -449,22 +451,25 @@ async function annualReport(contentsPages = {}) {
     );
 
   // Operations by month: several long tables that span pages.
+  // Seven columns share 483 pt, so the titles are short and sized to fit with a clear gap between them.
   const metrics = [
-    ['Platform uptime', (m) => pct(between(99.82, 99.99))],
-    ['Support tickets', (m) => String(Math.round(between(900, 1500)))],
-    ['Median first response (min)', (m) => between(9, 24).toFixed(0)],
-    ['Net promoter score', (m) => String(Math.round(between(41, 58)))],
-    ['Data processed (PB)', (m) => between(3.1, 6.8).toFixed(2)],
-    ['Sensors online (thousands)', (m) => between(410, 690).toFixed(0)],
+    ['Uptime', 44, (m) => pct(between(99.82, 99.99))],
+    ['Support tickets', 76, (m) => String(Math.round(between(900, 1500)))],
+    ['First response (min)', 96, (m) => between(9, 24).toFixed(0)],
+    ['Net promoter score', 92, (m) => String(Math.round(between(41, 58)))],
+    ['Data (PB)', 52, (m) => between(3.1, 6.8).toFixed(2)],
+    ['Sensors (000s)', 73, (m) => between(410, 690).toFixed(0)],
   ];
   w.newPage();
   mark('Operations by month');
   w    .heading('Operations by month')
-    .paragraph('Monthly operating metrics for 2025, by region. Uptime is measured at the API gateway.');
+    .paragraph(
+      'Monthly operating metrics for 2025, by region. Uptime is platform uptime, measured at the API gateway. First response is the median time to a first reply to a support ticket, Data is the volume of data processed, and Sensors is the number of sensors online.',
+    );
   for (const region of REGIONS) {
     w.heading(`Operations: ${region}`, 12).table(
-      [{ title: 'Month', width: 70 }, ...metrics.map(([t]) => ({ title: t.replace(/ \(.*\)$/, ''), width: 69, align: 'right' }))],
-      MONTHS.map((month) => [month, ...metrics.map(([, f]) => f(month))]),
+      [{ title: 'Month', width: 50 }, ...metrics.map(([title, width]) => ({ title, width, align: 'right' }))],
+      MONTHS.map((month) => [month, ...metrics.map(([, , f]) => f(month))]),
       8.5,
     );
   }

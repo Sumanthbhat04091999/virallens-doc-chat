@@ -139,3 +139,10 @@ commit through Vercel's API instead of on every push.
    click-through on the live site. The fix splits at narrower gaps only where most rows of the table start
    text at the same x. Re-extracting all four sample PDFs changed exactly those four tables and left the
    annual report's identical.
+8. **A sample table whose header was drawn over itself.** The generator gave the annual report's monthly
+   operations tables six 69 pt columns and dropped the units from the titles to save room. Even so, "Median
+   first response" and "Net promoter score" were wider than their columns, so the PDF printed them on top of
+   their neighbours, and the extracted header became one cell ("Support ticketsMedian first responseNet
+   promoter score"). The response times, data volumes and sensor counts had no units anywhere. Found while
+   choosing a test question from the report's extracted text, not by any check. The generator now sizes each
+   column to its title, puts the units back in the titles, and refuses any cell that does not fit its column.
