@@ -97,8 +97,10 @@ The full reasoning is in [NOTES.md](NOTES.md). In short:
   user sees "not found". That is the intended side to fail on.
 - **Exact vector search, no approximate index.** One user's library is small, and a filtered approximate index can
   silently miss the right passage. Add HNSW if libraries grow large.
-- **Gemini free tier.** It costs nothing, but has low quotas and the data-use terms described under risks. Per-user
-  daily limits protect the shared quota.
+- **Gemini free tier, Flash-Lite model.** It costs nothing, but has low quotas and the data-use terms described
+  under risks. Answers use `gemini-3.5-flash-lite`: 500 requests a day, where `gemini-3.8-flash` allows 20. When it
+  is briefly overloaded, the API tries again a few times over about 10 seconds. A per-user limit of 100 questions a
+  day keeps one person from using up the day's answers. Indexing is first come, first served.
 - **Chat lives only in the browser tab.** Nothing to forget on delete. Cost: a reload clears the conversation.
 
 ## What I didn't build, and why
@@ -133,6 +135,10 @@ The full reasoning is in [NOTES.md](NOTES.md). In short:
    Google.
 6. **Cold starts.** After a quiet period, Neon and the functions wake up, so the first request can take a few
    seconds.
+7. **Free-tier capacity.** The whole app can index about 1,000 passages a day (roughly a few hundred dense pages)
+   and answer about 500 questions. Gemini also has short "high demand" spells. The API retries for about 10
+   seconds; if a spell lasts longer, the question fails and the user presses Retry. A paid key removes the quotas,
+   and needs no code change.
 
 ## AI setup
 

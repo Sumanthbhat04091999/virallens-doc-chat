@@ -57,8 +57,18 @@ The chunker never splits a row, and when a table runs into a new passage it repe
 number like "$49" keeps the column name ("Price") that gives it meaning.
 
 ### Models
-Chat: `gemini-3.8-flash` (stable, free tier), falling back to `gemini-3.5-flash-lite` when rate-limited.
-Embeddings: `gemini-embedding-2` at 768 dimensions. Each version records the embedding model it was indexed
+Chat: `gemini-3.5-flash-lite`, which the free tier allows 15 requests a minute and 500 a day.
+(`gemini-3.8-flash` allows 5 and 20: see mistake 6.) In the live test, answers took about 2 seconds. Free-tier
+models are sometimes overloaded for a few seconds ("high demand", HTTP 503), and a try a moment later usually
+works. So the API tries up to four times, 1.5, 3 and 4.5 s apart, instead of failing the question.
+A second model can be set with `GEMINI_CHAT_FALLBACK_MODEL`. Each round then tries both, and a model whose
+daily quota is used up is skipped. It is off by default. The obvious candidate, `gemini-3.1-flash-lite`, has
+its own 500-a-day quota, but in the live test it answered "high demand" to every request for about eight
+minutes, so trying it first only added delay.
+Embeddings: `gemini-embedding-2` at 768 dimensions. The free tier counts every passage in a batch as one
+request: 100 a minute, 1,000 a day and 30,000 tokens a minute, shared by every user of the app. So indexing a
+long document takes a few minutes (the upload waits out each limit and says so), and the app can index about
+1,000 passages a day in total. Each version records the embedding model it was indexed
 with, and retrieval only compares vectors from the same model. There is never a fallback embedding model,
 because vectors from different models are not comparable.
 
@@ -111,3 +121,11 @@ commit through Vercel's API instead of on every push.
    extends ours, and `types: ["node"]` was looked up from that folder. Caught by the first production build
    log. A script that mimics the builder reproduced the error locally. The fixes: rename the factory to
    `create-app.ts`, and set `typeRoots` so the lookup starts from `api/`.
+6. **Choosing the chat model without checking its free-tier quota.** The assistant made `gemini-3.8-flash` the
+   main chat model because the models page listed it as the newest stable Flash model. The first live test
+   with the sample documents gave correct answers, but every one came from the fallback model, some after 37
+   seconds. AI Studio's rate-limit page showed why: on the free tier, `gemini-3.8-flash` allows 5 requests a
+   minute and 20 a day, and the retry loop spent its waits on a model that could not answer. Caught by
+   printing which model answered each live question. The fix was to make `gemini-3.5-flash-lite` (500 a day)
+   the main model. The same testing showed that short 503 "high demand" spells, not quotas, were the everyday
+   failure, and that a second model didn't help with them. That led to the retry rounds described under Models.
