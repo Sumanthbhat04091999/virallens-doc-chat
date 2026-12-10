@@ -74,7 +74,7 @@ describe('chat model fallback', () => {
     expect(modelsCalled(fetch)).toEqual(['main-model', 'fallback-model', 'main-model']);
   });
 
-  it('gives up after three rounds and reports the service as unavailable', async () => {
+  it('gives up after four rounds and reports the service as unavailable', async () => {
     vi.useFakeTimers();
     const fetch = vi.fn().mockImplementation(async () => reply(503, { error: { message: 'high demand' } }));
     vi.stubGlobal('fetch', fetch);
@@ -83,7 +83,19 @@ describe('chat model fallback', () => {
       .catch((e: unknown) => e);
     await vi.runAllTimersAsync();
     expect(await pending).toBeInstanceOf(AiUnavailableError);
-    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(fetch).toHaveBeenCalledTimes(8);
+  });
+
+  it('tries a model once per round even if it is also named as the fallback', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn().mockImplementation(async () => reply(503, { error: { message: 'high demand' } }));
+    vi.stubGlobal('fetch', fetch);
+    const pending = createGeminiProvider(config('main-model'))
+      .generateJson(input)
+      .catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBeInstanceOf(AiUnavailableError);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it('stops trying a model that rejects the request', async () => {

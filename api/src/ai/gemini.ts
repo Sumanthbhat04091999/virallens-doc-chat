@@ -12,7 +12,7 @@ const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const EMBED_BATCH = 100;
 
 /** Rounds of chat attempts (each tries every model once) and the time after which no new attempt starts. */
-const CHAT_ROUNDS = 3;
+const CHAT_ROUNDS = 4;
 const CHAT_DEADLINE_MS = 45_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -186,20 +186,21 @@ export function createGeminiProvider(config: Config): AiProvider {
     },
 
     async generateJson({ system, prompt, schema }: GenerateJsonInput) {
-      const models = [config.chatModel, config.chatFallbackModel].filter((m): m is string => Boolean(m));
+      const models = [...new Set([config.chatModel, config.chatFallbackModel])].filter((m): m is string => Boolean(m));
       const request = {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema, maxOutputTokens: 8192 },
       };
-      // On the free tier both models are sometimes overloaded ("high demand") at the same moment, and a try a few
-      // seconds later usually works. So each round tries every model once without waiting on any of them, and the
-      // rounds are spaced out. A model is dropped only when its daily quota is used up or it rejects the request.
+      // Free-tier models are sometimes overloaded ("high demand") for a few seconds, and a try a moment later
+      // usually works. So each round tries every model once without waiting on any of them, and the rounds are
+      // spaced 1.5, 3 and 4.5 s apart. A model is dropped only when its daily quota is used up or it rejects the
+      // request.
       const deadline = Date.now() + CHAT_DEADLINE_MS;
       const lastErrors = new Map<string, AiRateLimitError | AiUnavailableError>();
       const dropped = new Set<string>();
       for (let round = 0; round < CHAT_ROUNDS; round++) {
-        if (round > 0) await sleep(1500 * 2 ** (round - 1));
+        if (round > 0) await sleep(1500 * round);
         for (const model of models) {
           if (dropped.has(model) || Date.now() >= deadline) continue;
           try {

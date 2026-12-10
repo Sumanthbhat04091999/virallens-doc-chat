@@ -37,13 +37,14 @@ export function loadConfig(): Config {
   return {
     databaseUrl: process.env.DATABASE_URL || process.env.POSTGRES_URL || undefined,
     geminiApiKey: process.env.GEMINI_API_KEY || undefined,
-    // Free tier: each Flash-Lite model allows 15 requests a minute and 500 a day, with separate quotas.
-    // gemini-3.8-flash allows only 5 a minute and 20 a day, too few for a shared demo.
+    // Free tier: gemini-3.5-flash-lite allows 15 requests a minute and 500 a day; gemini-3.8-flash only 5 and 20.
     chatModel: process.env.GEMINI_CHAT_MODEL || 'gemini-3.5-flash-lite',
+    // Optional second model, tried when the main one fails. Off by default: in the live test the obvious
+    // candidate, gemini-3.1-flash-lite, answered "high demand" for minutes on end, which only added delay.
     chatFallbackModel:
-      process.env.GEMINI_CHAT_FALLBACK_MODEL === 'none'
-        ? undefined
-        : process.env.GEMINI_CHAT_FALLBACK_MODEL || 'gemini-3.1-flash-lite',
+      process.env.GEMINI_CHAT_FALLBACK_MODEL && process.env.GEMINI_CHAT_FALLBACK_MODEL !== 'none'
+        ? process.env.GEMINI_CHAT_FALLBACK_MODEL
+        : undefined,
     embeddingModel: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2',
     isProduction: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
     limits: {
