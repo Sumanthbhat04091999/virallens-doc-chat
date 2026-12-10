@@ -1,0 +1,192 @@
+import { EMBEDDING_DIMENSIONS, type Config } from '../config.js';
+import {
+  AiRateLimitError,
+  AiUnavailableError,
+  type AiProvider,
+  type EmbedDocumentInput,
+  type GenerateJsonInput,
+} from './types.js';
+
+const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+/** batchEmbedContents accepts at most 100 inputs per call. */
+const EMBED_BATCH = 100;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface GeminiErrorPayload {
+  error?: {
+    message?: string;
+    details?: Array<{
+      '@type'?: string;
+      retryDelay?: string;
+      violations?: Array<{ quotaId?: string; quotaMetric?: string }>;
+    }>;
+  };
+}
+
+function toRateLimitError(payload: GeminiErrorPayload | undefined): AiRateLimitError {
+  let retryAfterSeconds = 30;
+  let daily = false;
+  for (const detail of payload?.error?.details ?? []) {
+    const type = detail['@type'] ?? '';
+    if (type.endsWith('RetryInfo') && detail.retryDelay) {
+      const seconds = Number.parseFloat(detail.retryDelay);
+      if (Number.isFinite(seconds)) retryAfterSeconds = Math.max(1, Math.ceil(seconds));
+    }
+    if (type.endsWith('QuotaFailure')) {
+      for (const violation of detail.violations ?? []) {
+        if (/per ?day/i.test(`${violation.quotaId ?? ''} ${violation.quotaMetric ?? ''}`)) daily = true;
+      }
+    }
+  }
+  return new AiRateLimitError(retryAfterSeconds, daily);
+}
+
+/** L2-normalises a vector (required for gemini-embedding-001 at reduced sizes; harmless otherwise). */
+function normalize(values: number[]): number[] {
+  const norm = Math.sqrt(values.reduce((sum, v) => sum + v * v, 0)) || 1;
+  return values.map((v) => v / norm);
+}
+
+export function createGeminiProvider(config: Config): AiProvider {
+  const embeddingModel = config.embeddingModel;
+  // gemini-embedding-2 rejects task_type; it takes the task as a text prefix instead.
+  const usesTextPrefixes = embeddingModel.startsWith('gemini-embedding-2');
+
+  async function post<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
+    const key = config.geminiApiKey;
+    if (!key) throw new AiUnavailableError('The AI service is not configured (GEMINI_API_KEY is missing).');
+    let lastError = 'unknown error';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await sleep(800 * 2 ** attempt);
+      let response: Response;
+      try {
+        response = await fetch(`${BASE_URL}/${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        continue;
+      }
+      if (response.ok) return (await response.json()) as T;
+
+      const payload = (await response.json().catch(() => undefined)) as GeminiErrorPayload | undefined;
+      if (response.status === 429) {
+        const limit = toRateLimitError(payload);
+        // Short per-minute waits are absorbed here; long or daily limits go back to the caller.
+        if (!limit.daily && limit.retryAfterSeconds <= 6 && attempt < 2) {
+          await sleep(limit.retryAfterSeconds * 1000);
+          continue;
+        }
+        throw limit;
+      }
+      lastError = `HTTP ${response.status}: ${payload?.error?.message ?? response.statusText}`.slice(0, 300);
+      if (response.status >= 500) continue; // overloaded or transient: retry
+      throw new AiUnavailableError(`AI request failed (${lastError})`);
+    }
+    throw new AiUnavailableError(`AI service unavailable (${lastError})`);
+  }
+
+  return {
+    embeddingModel,
+
+    async embedDocuments(items: EmbedDocumentInput[]): Promise<number[][]> {
+      const vectors: number[][] = [];
+      for (let start = 0; start < items.length; start += EMBED_BATCH) {
+        const batch = items.slice(start, start + EMBED_BATCH);
+        const result = await post<{ embeddings?: Array<{ values?: number[] }> }>(
+          `models/${embeddingModel}:batchEmbedContents`,
+          {
+            requests: batch.map((item) => ({
+              model: `models/${embeddingModel}`,
+              content: {
+                parts: [{ text: usesTextPrefixes ? `title: ${item.title || 'none'} | text: ${item.text}` : item.text }],
+              },
+              ...(usesTextPrefixes ? {} : { taskType: 'RETRIEVAL_DOCUMENT', title: item.title }),
+              outputDimensionality: EMBEDDING_DIMENSIONS,
+            })),
+          },
+          60_000,
+        );
+        const embeddings = result.embeddings ?? [];
+        if (embeddings.length !== batch.length) throw new AiUnavailableError('Unexpected embedding response.');
+        for (const embedding of embeddings) {
+          if (embedding.values?.length !== EMBEDDING_DIMENSIONS) {
+            throw new AiUnavailableError('Unexpected embedding size.');
+          }
+          vectors.push(normalize(embedding.values));
+        }
+      }
+      return vectors;
+    },
+
+    async embedQuery(text: string): Promise<number[]> {
+      const result = await post<{ embedding?: { values?: number[] } }>(
+        `models/${embeddingModel}:embedContent`,
+        {
+          model: `models/${embeddingModel}`,
+          content: { parts: [{ text: usesTextPrefixes ? `task: search result | query: ${text}` : text }] },
+          ...(usesTextPrefixes ? {} : { taskType: 'RETRIEVAL_QUERY' }),
+          outputDimensionality: EMBEDDING_DIMENSIONS,
+        },
+        30_000,
+      );
+      const values = result.embedding?.values;
+      if (values?.length !== EMBEDDING_DIMENSIONS) throw new AiUnavailableError('Unexpected embedding size.');
+      return normalize(values);
+    },
+
+    async generateJson({ system, prompt, schema }: GenerateJsonInput) {
+      const models = [config.chatModel, config.chatFallbackModel].filter((m): m is string => Boolean(m));
+      let lastError: unknown;
+      let rateLimit: AiRateLimitError | undefined;
+      for (const model of models) {
+        try {
+          const result = await post<{
+            candidates?: Array<{
+              finishReason?: string;
+              content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+            }>;
+            promptFeedback?: { blockReason?: string };
+          }>(
+            `models/${model}:generateContent`,
+            {
+              systemInstruction: { parts: [{ text: system }] },
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseJsonSchema: schema,
+                maxOutputTokens: 8192,
+              },
+            },
+            90_000,
+          );
+          const candidate = result.candidates?.[0];
+          const text = (candidate?.content?.parts ?? [])
+            .filter((part) => !part.thought && typeof part.text === 'string')
+            .map((part) => part.text)
+            .join('');
+          if (!text) {
+            const reason = candidate?.finishReason ?? result.promptFeedback?.blockReason ?? 'unknown';
+            throw new AiUnavailableError(`The AI returned no answer (${reason}).`);
+          }
+          try {
+            return { json: JSON.parse(text) as unknown, model };
+          } catch {
+            throw new AiUnavailableError('The AI returned malformed output.');
+          }
+        } catch (error) {
+          lastError = error;
+          if (error instanceof AiRateLimitError) rateLimit = error;
+          // Rate limited or failing: try the fallback model, if there is one.
+          if (error instanceof AiRateLimitError || error instanceof AiUnavailableError) continue;
+          throw error;
+        }
+      }
+      throw rateLimit ?? lastError;
+    },
+  };
+}
