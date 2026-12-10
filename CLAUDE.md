@@ -1,7 +1,8 @@
 # CLAUDE.md
 
-Project rules for AI coding assistants (Claude Code) working in this repo. I wrote these at the start of the
-build and the assistant followed them throughout. They encode what early users told us in the brief.
+Project rules for AI coding assistants (Claude Code) working in this repo. Claude Code drafted them from my build
+prompt at the start of the build (the prompt is in the README's AI setup section) and followed them throughout.
+They encode what early users told us in the brief.
 
 ## Product rules: never break these
 
@@ -28,4 +29,6 @@ build and the assistant followed them throughout. They encode what early users t
 - Never log document text, questions or answers.
 - Gemini models and request shapes change often: check the current docs before relying on memory.
 - Keep commits small, with clear messages. Record decisions and AI mistakes in `NOTES.md`.
-- Before committing, run `npm test` and `npm run typecheck` in `api/` and `npm run lint`, `npm run build` in `web/`.
+- Before committing, run `npm run check` at the root (API typecheck and tests, web lint, tests and build).
+- Vercel picks the API's entry file by name. Keep `api/src/index.ts` the only file named `app`, `index`, `server`
+  or `main` (in `api/` or `api/src/`) that imports express.

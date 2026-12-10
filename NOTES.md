@@ -1,14 +1,14 @@
 # Build notes
 
-A running log of decisions and of the places where the AI assistant (Claude Code) was wrong, written while
-building. Newest entries are at the bottom of each section.
+A running log of decisions and of the places where the AI assistant (Claude Code) was wrong. Claude Code wrote
+these entries while it built the app. Newest entries are at the bottom of each section.
 
 ## Decisions
 
 ### Text is extracted in the browser; the server never receives the file
 Vercel Functions reject request bodies over 4.5 MB, but uploads must work up to 20 MB. The options were
 (a) chunked binary uploads stored in Postgres, (b) a blob store, or (c) extracting text in the browser and
-sending only text. I chose (c). The text of a 20 MB PDF is usually a few hundred KB, sent in small page
+sending only text. The choice was (c). The text of a 20 MB PDF is usually a few hundred KB, sent in small page
 batches. It also means the original file never leaves the user's machine and there is no stored file to
 delete later. Trade-off: the server trusts the client's text, which is fine because users only ever query
 their own documents.
@@ -67,6 +67,18 @@ On the Gemini API free tier, Google may use submitted content to improve its pro
 "my documents are private", so the app says so on screen and in the README. A real launch needs the paid
 tier, where content is not used.
 
+### Chat history stays in the browser tab
+Answers are kept in memory on the page and never stored. "Delete means gone" then holds with no extra
+work: when a document is deleted, answers that quoted it are removed from the screen too, and answers that
+quoted a replaced version are marked as outdated. The trade-off is that reloading the page clears the chat.
+
+### Deployment
+Two Vercel projects deploy from this repo: `web/` and `api/` (Express preset). The Neon integration creates
+the database in Singapore and sets `DATABASE_URL` on the API project, so the API's functions run in `sin1`, next
+to it. Migrations run on the first request after a deploy, under an advisory lock, so a fresh database needs
+no manual step. The Vercel GitHub app isn't installed on this repo, so deployments are created from a pushed
+commit through Vercel's API instead of on every push.
+
 ## Where the AI was wrong
 
 1. **Outdated Gemini model names and request shapes.** The first plan, written from the assistant's
@@ -84,5 +96,18 @@ tier, where content is not used.
    the quote "Employees may work remotely up to **three** days per week" verified against a passage saying
    "**two** days", because 9 of 10 words matched. The fuzzy fallback was the exact hole the feature exists
    to close. It now compares every letter and digit and ignores only case, spacing, punctuation and table
-   pipes, so formatting can differ but words can't. I also added a check that flags numbers in an answer
+   pipes, so formatting can differ but words can't. A second check now flags numbers in an answer
    that appear in none of its cited passages.
+4. **pdf.js options from an older version.** The extraction code passed `isEvalSupported: false` and called
+   `destroy()` on the loaded document, as older pdf.js versions allowed. pdf.js 6 has neither: the option is
+   gone, and `destroy()` lives on the loading task. Caught by the first web typecheck. The code now destroys
+   the loading task and passes `useWasm: false`: text extraction decodes no images, and the CSP allows no
+   WebAssembly.
+5. **Assuming Vercel would build the API like the local machine does.** The assistant put the app factory in
+   `src/app.ts` and the Vercel entry in `src/index.ts`, assuming Vercel would use `index.ts`. Vercel's Express
+   builder tries `app.*` before `index.*` and takes the first file that imports express, so it picked
+   `app.ts`, which has no default export. The same first build also failed with TS2688 ("Cannot find type
+   definition file for 'node'"). Vercel compiles through a temporary tsconfig in the OS temp folder that
+   extends ours, and `types: ["node"]` was looked up from that folder. Caught by the first production build
+   log. A script that mimics the builder reproduced the error locally. The fixes: rename the factory to
+   `create-app.ts`, and set `typeRoots` so the lookup starts from `api/`.
