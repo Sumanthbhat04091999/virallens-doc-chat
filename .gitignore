@@ -1,0 +1,30 @@
+# dependencies
+node_modules/
+
+# env files (secrets never go in the repo)
+.env
+.env.*
+!.env.example
+
+# build output
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# local data (embedded Postgres for local runs)
+api/.data/
+
+# vercel
+.vercel/
+
+# logs / OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
