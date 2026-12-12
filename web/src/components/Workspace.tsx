@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type DocumentSummary, type User } from '@/lib/api';
-import { ChatPanel, useChat } from './ChatPanel';
+import { ChatPanel, useSessions } from './ChatPanel';
 import { useDialog } from './Dialog';
 import { DocumentsPanel } from './DocumentsPanel';
 import { Logo } from './Logo';
@@ -19,7 +19,7 @@ export function Workspace() {
   const lastDocuments = useRef<DocumentSummary[] | null>(null);
 
   const signedOut = useCallback(() => router.replace('/login'), [router]);
-  const chat = useChat(signedOut);
+  const chat = useSessions(signedOut);
   const { purgeDocuments } = chat;
 
   const refresh = useCallback(async () => {
@@ -146,12 +146,13 @@ export function Workspace() {
             loadError={loadError}
             onChanged={refresh}
             onDeleted={onDeleted}
+            onOpenSession={(doc) => chat.open({ id: doc.id, name: doc.name })}
             onSignedOut={signedOut}
             openDialog={openDialog}
           />
         </aside>
         <main className="flex min-h-0 flex-col">
-          <ChatPanel documents={documents} chat={chat} />
+          <ChatPanel documents={documents} chat={chat} openDialog={openDialog} />
         </main>
       </div>
     </div>

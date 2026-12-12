@@ -1,103 +1,99 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { api, ApiError, type ChatResponse, type DocumentSummary, type HistoryTurn } from '@/lib/api';
+import { api, ApiError, type DocumentSummary } from '@/lib/api';
+import {
+  activeSession,
+  addMessage,
+  citesAny,
+  clearSession,
+  closeSession,
+  historyFrom,
+  initialSessions,
+  openSession,
+  purgeDocuments as purge,
+  removeMessage,
+  switchSession,
+  updateMessage,
+  withoutDocuments,
+  MAX_SESSIONS,
+  type ChatMessage,
+  type ChatSession,
+  type SessionScope,
+  type SessionsState,
+} from '@/lib/sessions';
 import { AnswerView, type LiveVersions } from './AnswerView';
-
-export interface ChatMessage {
-  id: string;
-  question: string;
-  /** Set when the question was limited to one document. */
-  scope?: { id: string; name: string };
-  status: 'pending' | 'done' | 'error' | 'removed';
-  response?: ChatResponse;
-  error?: string;
-}
-
-/** How many earlier question/answer pairs are sent along, so follow-up questions make sense. */
-const HISTORY_EXCHANGES = 6;
-
-function historyFrom(messages: ChatMessage[]): HistoryTurn[] {
-  const turns: HistoryTurn[] = [];
-  const done = messages.filter((m) => m.status === 'done' && m.response && m.response.status !== 'no_documents');
-  for (const message of done.slice(-HISTORY_EXCHANGES)) {
-    const response = message.response!;
-    const answered = response.status === 'answered' || response.status === 'partial';
-    turns.push({ role: 'user', text: message.question.slice(0, 2000) });
-    turns.push({
-      role: 'assistant',
-      text: answered ? response.answer.replace(/\s*\[\d+\]/g, '').slice(0, 2000) : 'Not found in the documents.',
-    });
-  }
-  return turns;
-}
-
-function citesAny(response: ChatResponse | undefined, ids: ReadonlySet<string>): boolean {
-  if (!response) return false;
-  return [...response.citations, ...response.closest].some((source) => ids.has(source.documentId));
-}
-
-/** An answer that only searched a deleted document stays, but stops naming it in its notice. */
-function withoutDocuments(response: ChatResponse, ids: ReadonlySet<string>): ChatResponse {
-  if (!response.flagged?.some((place) => ids.has(place.documentId))) return response;
-  return { ...response, flagged: response.flagged.filter((place) => !ids.has(place.documentId)) };
-}
+import type { DialogOptions, DialogResult } from './Dialog';
+import { SessionBar } from './SessionBar';
 
 /**
- * Chat state. It lives only in memory: nothing is stored on the server or in the browser, and
- * answers that quote a deleted document are dropped as soon as the deletion is seen.
+ * Chat sessions. They live only in memory: nothing is stored on the server or in the browser, and
+ * a deleted document closes its sessions and removes answers that quote it as soon as the deletion is seen.
  */
-export function useChat(onSignedOut: () => void) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+export function useSessions(onSignedOut: () => void) {
+  // A fixed first id keeps the server prerender and the browser in step; later ids are made in event handlers.
+  const [state, setState] = useState<SessionsState>(() => initialSessions('first-session'));
+  const [notice, setNotice] = useState<string | null>(null);
   const deleted = useRef(new Set<string>());
 
-  const update = (id: string, patch: Partial<ChatMessage>) =>
-    setMessages((list) => list.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  const open = (scope: SessionScope | null) => {
+    const next = openSession(state, scope, crypto.randomUUID());
+    if (!next) {
+      setNotice(`You have ${MAX_SESSIONS} sessions open. Close one to start another.`);
+      return;
+    }
+    setNotice(null);
+    setState(next);
+  };
 
-  const ask = async (question: string, scope?: { id: string; name: string }) => {
+  const switchTo = (id: string) => setState((s) => switchSession(s, id));
+
+  const close = (id: string) => {
+    setNotice(null);
+    const freshId = crypto.randomUUID();
+    setState((s) => closeSession(s, id, freshId));
+  };
+
+  const clear = (id: string) => setState((s) => clearSession(s, id));
+
+  const ask = async (session: ChatSession, question: string) => {
     const id = crypto.randomUUID();
-    const history = historyFrom(messages);
-    setMessages((list) => [...list, { id, question, scope, status: 'pending' }]);
+    const history = historyFrom(session.messages);
+    setState((s) => addMessage(s, session.id, { id, question, status: 'pending' }));
     try {
-      const response = await api.ask(question, history, scope ? [scope.id] : undefined);
+      const response = await api.ask(question, history, session.scope ? [session.scope.id] : undefined);
       // The document may have been deleted while the answer was on its way.
-      if (citesAny(response, deleted.current)) update(id, { status: 'removed' });
-      else update(id, { status: 'done', response: withoutDocuments(response, deleted.current) });
+      if (citesAny(response, deleted.current)) setState((s) => updateMessage(s, id, { status: 'removed' }));
+      else setState((s) => updateMessage(s, id, { status: 'done', response: withoutDocuments(response, deleted.current) }));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         onSignedOut();
         return;
       }
-      update(id, {
-        status: 'error',
-        error: error instanceof ApiError ? error.message : 'Something went wrong. Please try again.',
-      });
+      setState((s) =>
+        updateMessage(s, id, {
+          status: 'error',
+          error: error instanceof ApiError ? error.message : 'Something went wrong. Please try again.',
+        }),
+      );
     }
   };
 
-  const retry = (message: ChatMessage) => {
-    setMessages((list) => list.filter((m) => m.id !== message.id));
-    void ask(message.question, message.scope);
+  const retry = (session: ChatSession, message: ChatMessage) => {
+    setState((s) => removeMessage(s, message.id));
+    void ask({ ...session, messages: session.messages.filter((m) => m.id !== message.id) }, message.question);
   };
 
   const purgeDocuments = useCallback((ids: string[]) => {
     for (const id of ids) deleted.current.add(id);
-    const gone = new Set(ids);
-    setMessages((list) =>
-      list.map((m) => {
-        if (citesAny(m.response, gone)) return { ...m, status: 'removed', response: undefined };
-        const response = m.response && withoutDocuments(m.response, gone);
-        return response === m.response ? m : { ...m, response };
-      }),
-    );
+    const freshId = crypto.randomUUID();
+    setState((s) => purge(s, ids, freshId));
   }, []);
 
-  const clear = () => setMessages([]);
-
-  return { messages, ask, retry, purgeDocuments, clear };
+  return { state, notice, open, switchTo, close, clear, ask, retry, purgeDocuments };
 }
 
-export type Chat = ReturnType<typeof useChat>;
+export type Sessions = ReturnType<typeof useSessions>;
 
 const SUGGESTIONS = [
   'What is this document about? Answer in five points.',
@@ -105,7 +101,7 @@ const SUGGESTIONS = [
   'Which deadlines or dates are mentioned?',
 ];
 
-function Thinking() {
+function Thinking({ scoped }: { scoped: boolean }) {
   return (
     <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
       <span className="flex gap-1" aria-hidden="true">
@@ -113,35 +109,47 @@ function Thinking() {
         <span className="h-2 w-2 animate-bounce rounded-full bg-emerald-500 [animation-delay:-0.15s]" />
         <span className="h-2 w-2 animate-bounce rounded-full bg-emerald-500" />
       </span>
-      Searching your documents and checking every quote…
+      {scoped ? 'Searching the document and checking every quote…' : 'Searching your documents and checking every quote…'}
     </div>
   );
 }
 
-export function ChatPanel({ documents, chat }: { documents: DocumentSummary[] | null; chat: Chat }) {
-  const [draft, setDraft] = useState('');
-  const [scopeId, setScopeId] = useState('');
+export function ChatPanel({
+  documents,
+  chat,
+  openDialog,
+}: {
+  documents: DocumentSummary[] | null;
+  chat: Sessions;
+  openDialog: (options: DialogOptions) => Promise<DialogResult>;
+}) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const endRef = useRef<HTMLDivElement>(null);
-  const { messages } = chat;
+  const session = activeSession(chat.state);
+  const { messages } = session;
+  const draft = drafts[session.id] ?? '';
+  const setDraft = (text: string) => setDrafts((all) => ({ ...all, [session.id]: text }));
 
   const searchable = useMemo(() => (documents ?? []).filter((d) => d.current?.searchable), [documents]);
   const live: LiveVersions = useMemo(
     () => new Map((documents ?? []).map((d) => [d.id, d.current?.version ?? null])),
     [documents],
   );
-  // A deleted document silently drops out of the scope picker.
-  const scopeDoc = searchable.find((d) => d.id === scopeId);
+  // The session's document, while it can be searched (it may be waiting for a re-upload).
+  const scopeDoc = session.scope ? searchable.find((d) => d.id === session.scope!.id) : undefined;
+  const scopeName = scopeDoc?.name ?? session.scope?.name;
+  const ready = session.scope ? Boolean(scopeDoc) : searchable.length > 0;
   const pending = messages.some((m) => m.status === 'pending');
-  const canAsk = draft.trim().length > 0 && !pending && searchable.length > 0;
+  const canAsk = draft.trim().length > 0 && !pending && ready;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, pending]);
+  }, [messages.length, pending, session.id]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!canAsk) return;
-    void chat.ask(draft.trim(), scopeDoc ? { id: scopeDoc.id, name: scopeDoc.name } : undefined);
+    void chat.ask(session, draft.trim());
     setDraft('');
   };
 
@@ -152,19 +160,61 @@ export function ChatPanel({ documents, chat }: { documents: DocumentSummary[] | 
     }
   };
 
+  const closeTab = async (target: ChatSession, label: string) => {
+    if (target.messages.length > 0) {
+      const choice = await openDialog({
+        title: `Close the session “${label}”?`,
+        body: 'Its questions and answers are not saved anywhere, so they will be gone. Your documents are not affected.',
+        actions: [
+          { label: 'Cancel', value: 'cancel', tone: 'neutral' },
+          { label: 'Close session', value: 'close', tone: 'primary' },
+        ],
+      });
+      if (choice.value !== 'close') return;
+    }
+    setDrafts((all) => {
+      const rest = { ...all };
+      delete rest[target.id];
+      return rest;
+    });
+    chat.close(target.id);
+  };
+
+  let placeholder = 'Ask a question about your documents…';
+  if (session.scope) {
+    placeholder = scopeDoc ? `Ask a question about ${scopeDoc.name}…` : 'This document can’t be searched right now…';
+  } else if (searchable.length === 0) {
+    placeholder = 'Upload a document first…';
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <SessionBar
+        sessions={chat.state.sessions}
+        activeId={session.id}
+        searchable={searchable}
+        notice={chat.notice}
+        onSwitch={chat.switchTo}
+        onClose={(target, label) => void closeTab(target, label)}
+        onOpen={chat.open}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" aria-label="Session conversation">
         <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
           {messages.length === 0 && (
             <div className="mt-6 text-center sm:mt-16">
-              <h2 className="text-xl font-semibold text-slate-900">Ask your documents</h2>
+              <h2 className="text-xl font-semibold text-slate-900 [overflow-wrap:anywhere]">
+                {session.scope ? `Ask about ${scopeName}` : 'Ask your documents'}
+              </h2>
               <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-600">
-                {documents && documents.length === 0
-                  ? 'Upload a document to get started. Every answer quotes the exact passage it relies on, or tells you the documents don’t cover it.'
-                  : 'Every answer quotes the exact passage it relies on, or tells you plainly that your documents don’t cover it.'}
+                {session.scope
+                  ? scopeDoc
+                    ? 'This session searches only this document. Every answer quotes the exact passage it relies on. Use “New session” to ask about another document without leaving this one.'
+                    : 'This document can’t be searched right now. Upload it again to keep asking about it here.'
+                  : documents && documents.length === 0
+                    ? 'Upload a document to get started. Every answer quotes the exact passage it relies on, or tells you the documents don’t cover it.'
+                    : 'Every answer quotes the exact passage it relies on, or tells you plainly that your documents don’t cover it.'}
               </p>
-              {searchable.length > 0 && (
+              {ready && (
                 <div className="mt-6 flex flex-wrap justify-center gap-2">
                   {SUGGESTIONS.map((suggestion) => (
                     <button
@@ -187,9 +237,8 @@ export function ChatPanel({ documents, chat }: { documents: DocumentSummary[] | 
                 <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-slate-900 px-4 py-2.5 text-white">
                   {message.question}
                 </div>
-                {message.scope && <span className="text-xs text-slate-500">Asked about {message.scope.name}</span>}
               </div>
-              {message.status === 'pending' && <Thinking />}
+              {message.status === 'pending' && <Thinking scoped={Boolean(session.scope)} />}
               {message.status === 'done' && message.response && <AnswerView response={message.response} live={live} />}
               {message.status === 'removed' && (
                 <p className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">
@@ -201,7 +250,7 @@ export function ChatPanel({ documents, chat }: { documents: DocumentSummary[] | 
                   <span>{message.error}</span>
                   <button
                     type="button"
-                    onClick={() => chat.retry(message)}
+                    onClick={() => chat.retry(session, message)}
                     disabled={pending}
                     className="rounded-lg bg-white px-3 py-1.5 font-medium text-rose-800 ring-1 ring-rose-300 hover:bg-rose-100 disabled:opacity-50"
                   >
@@ -224,7 +273,7 @@ export function ChatPanel({ documents, chat }: { documents: DocumentSummary[] | 
               onKeyDown={onKeyDown}
               maxLength={2000}
               rows={1}
-              placeholder={searchable.length ? 'Ask a question about your documents…' : 'Upload a document first…'}
+              placeholder={placeholder}
               aria-label="Your question"
               className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 text-slate-900 outline-none placeholder:text-slate-400"
             />
@@ -237,27 +286,15 @@ export function ChatPanel({ documents, chat }: { documents: DocumentSummary[] | 
             </button>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <label className="flex items-center gap-1.5">
-              Search in
-              <select
-                value={scopeDoc?.id ?? ''}
-                onChange={(event) => setScopeId(event.target.value)}
-                className="max-w-56 truncate rounded-md border border-slate-300 bg-white px-1.5 py-1 text-slate-700"
-              >
-                <option value="">All documents ({searchable.length})</option>
-                {searchable.map((doc) => (
-                  <option key={doc.id} value={doc.id}>
-                    {doc.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <span className="min-w-0 truncate" title={scopeName}>
+              {session.scope ? `Searching only ${scopeName}` : `Searching all documents (${searchable.length})`}
+            </span>
             <span className="flex items-center gap-3">
               <span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>
               {messages.length > 0 && (
                 <button
                   type="button"
-                  onClick={chat.clear}
+                  onClick={() => chat.clear(session.id)}
                   disabled={pending}
                   className="font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
                 >

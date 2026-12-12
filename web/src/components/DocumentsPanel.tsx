@@ -83,6 +83,7 @@ export function DocumentsPanel({
   loadError,
   onChanged,
   onDeleted,
+  onOpenSession,
   onSignedOut,
   openDialog,
 }: {
@@ -90,6 +91,8 @@ export function DocumentsPanel({
   loadError: string | null;
   onChanged: () => Promise<void>;
   onDeleted: (documentId: string) => void;
+  /** Starts a chat session about this one document. */
+  onOpenSession: (doc: DocumentSummary) => void;
   onSignedOut: () => void;
   openDialog: (options: DialogOptions) => Promise<DialogResult>;
 }) {
@@ -226,7 +229,7 @@ export function DocumentsPanel({
   async function remove(doc: DocumentSummary) {
     const choice = await openDialog({
       title: `Delete “${doc.name}”?`,
-      body: 'This permanently deletes the document, every version of it, and all of its passages and embeddings. Answers in this chat that quote it are removed too. This cannot be undone.',
+      body: 'This permanently deletes the document, every version of it, and all of its passages and embeddings. Its chat sessions close, and answers in other sessions that quote it are removed too. This cannot be undone.',
       actions: [
         { label: 'Cancel', value: 'cancel', tone: 'neutral' },
         { label: 'Delete permanently', value: 'delete', tone: 'danger' },
@@ -446,7 +449,16 @@ export function DocumentsPanel({
                     </span>
                   )}
                 </div>
-                <div className="mt-2 flex gap-3 text-xs">
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                  {current?.searchable && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSession(doc)}
+                      className="font-medium text-slate-700 hover:underline"
+                    >
+                      Chat about this
+                    </button>
+                  )}
                   {current && (
                     <button
                       type="button"
