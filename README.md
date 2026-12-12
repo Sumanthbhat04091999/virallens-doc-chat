@@ -213,7 +213,7 @@ api/                 Express 5 API (TypeScript)
   src/documents/       versioned uploads, table-aware chunker, injection flagging
   src/chat/            hybrid retrieval, prompt, citation verification
   src/db/              node-postgres / PGlite, migrations with row-level security, withUser()
-  src/ai/gemini.ts     embeddings and JSON answers, with a fallback chat model
+  src/ai/gemini.ts     embeddings and JSON answers, with retries (an optional fallback model is off by default)
   test/                Vitest + supertest against PGlite and a fake AI
 web/                 Next.js 16 app (TypeScript, Tailwind)
   src/lib/extract/     in-browser text extraction (pdf.js tables, mammoth, CSV)

@@ -40,9 +40,9 @@ answers mixing versions. If the new upload fails, the old version stays live.
 
 ### Answers are verified before they are shown, so they are not streamed
 The model must return structured JSON: an answer with `[S#]` markers plus an exact quote for every cited
-source. The server checks each quote against the stored passage (verbatim, or near-verbatim with the words
-in order). Citations that fail are dropped; if none survive, the user gets "not found" with the closest
-passages instead of an unsupported answer. A streamed answer cannot be taken back once it is on screen, so
+source. The server checks each quote against the stored passage: every letter and digit must match, and only
+case, spacing, punctuation and table pipes are ignored (see AI mistake 3). Citations that fail are dropped;
+if none survive, the user gets "not found" with the closest passages instead of an unsupported answer. A streamed answer cannot be taken back once it is on screen, so
 answers arrive whole, after verification.
 
 ### Hybrid retrieval with exact vector search
@@ -155,7 +155,7 @@ commit through Vercel's API instead of on every push.
    promoter score"). The response times, data volumes and sensor counts had no units anywhere. Found while
    choosing a test question from the report's extracted text, not by any check. The generator now sizes each
    column to its title, puts the units back in the titles, and refuses any cell that does not fit its column.
-8. **Making a random id while rendering.** For chat sessions the assistant created the first session's id
+9. **Making a random id while rendering.** For chat sessions the assistant created the first session's id
    with `crypto.randomUUID()` in a `useState` initialiser. Next.js prerenders the workspace on the server and
    reported it as an issue ("unstable value `crypto.randomUUID()` in a Client Component"), since the value
    would be fixed at prerender time and could differ from the browser's. Unit tests of the session logic could
