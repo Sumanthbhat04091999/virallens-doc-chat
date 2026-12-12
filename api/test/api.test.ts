@@ -174,6 +174,40 @@ describe('documents and chat', () => {
     expect(alicesView.body.citations[0].documentName).toBe('alice-secret.pdf');
   });
 
+  it('limits a question to the document its chat session is about', async () => {
+    const agent = await signUp('sessions@example.com');
+    const travel = await upload(agent, 'travel.pdf', ['Travel policy: economy class for flights under six hours.']);
+    const expenses = await upload(agent, 'expenses.pdf', ['Expenses policy: flights must be booked through the portal.']);
+
+    // Unscoped, both documents are searched.
+    ai.prompts.length = 0;
+    await ask(agent, 'What is the policy for flights?');
+    expect(ai.prompts.join('\n')).toContain('economy class');
+    expect(ai.prompts.join('\n')).toContain('through the portal');
+
+    // A session about one document never sees the other's passages.
+    ai.prompts.length = 0;
+    const scoped = await ask(agent, 'What is the policy for flights?', { documentIds: [expenses.documentId] });
+    expect(scoped.body.status).toBe('answered');
+    expect(scoped.body.citations.map((c: { documentId: string }) => c.documentId)).toEqual([expenses.documentId]);
+    expect(ai.prompts.join('\n')).not.toContain('economy class');
+
+    // A session whose document was deleted finds nothing rather than falling back to other documents.
+    expect((await agent.delete(`/api/documents/${travel.documentId}`)).status).toBe(204);
+    ai.prompts.length = 0;
+    const gone = await ask(agent, 'What is the policy for flights?', { documentIds: [travel.documentId] });
+    expect(gone.body.status).toBe('not_found');
+    expect(ai.prompts).toEqual([]);
+
+    // Another user's document id reaches nothing either.
+    const other = await signUp('sessions-other@example.com');
+    await upload(other, 'other.pdf', ['Flights are reimbursed monthly.']);
+    ai.prompts.length = 0;
+    const foreign = await ask(other, 'What is the policy for flights?', { documentIds: [expenses.documentId] });
+    expect(foreign.body.status).toBe('not_found');
+    expect(ai.prompts.join('\n')).not.toContain('through the portal');
+  });
+
   it('replaces the old version only once the new one is fully indexed', async () => {
     const agent = await signUp('versions@example.com');
     const v1 = await upload(agent, 'policy-2025.pdf', ['Refund window: refunds are accepted within 14 days of purchase.']);
