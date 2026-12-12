@@ -84,6 +84,15 @@ Answers are kept in memory on the page and never stored. "Delete means gone" the
 work: when a document is deleted, answers that quoted it are removed from the screen too, and answers that
 quoted a replaced version are marked as outdated. The trade-off is that reloading the page clears the chat.
 
+### Chat sessions (user story 3, 12 Dec)
+The chat holds several sessions, each about one document or all of them. They stay in memory like the chat
+before them, so the API did not change: a session sends its document id as `documentIds`, which retrieval
+already filtered on, and a new test pins that down. Each session keeps its own follow-up history, so answers
+about one document never steer questions about another. Deleting a document closes its sessions rather than
+leaving them open with nothing to search. The per-question "Search in" picker was removed, because a session
+about one document does the same job. At most 10 sessions are open at once. The session logic is plain
+functions in `web/src/lib/sessions.ts`, tested without React.
+
 ### Deployment
 Two Vercel projects deploy from this repo: `web/` and `api/` (Express preset). The Neon integration creates
 the database in Singapore and sets `DATABASE_URL` on the API project, so the API's functions run in `sin1`, next
@@ -146,3 +155,9 @@ commit through Vercel's API instead of on every push.
    promoter score"). The response times, data volumes and sensor counts had no units anywhere. Found while
    choosing a test question from the report's extracted text, not by any check. The generator now sizes each
    column to its title, puts the units back in the titles, and refuses any cell that does not fit its column.
+8. **Making a random id while rendering.** For chat sessions the assistant created the first session's id
+   with `crypto.randomUUID()` in a `useState` initialiser. Next.js prerenders the workspace on the server and
+   reported it as an issue ("unstable value `crypto.randomUUID()` in a Client Component"), since the value
+   would be fixed at prerender time and could differ from the browser's. Unit tests of the session logic could
+   not catch it. It showed up as the dev overlay's "1 Issue" during the click-through. The fix gives the first
+   session a fixed id and makes later ids only in event handlers.

@@ -21,6 +21,7 @@ Built for the Virallens full-stack take-home. TypeScript throughout: Next.js 16 
 | Our files are long PDFs with tables | The browser rebuilds table rows from the PDF's text positions as `\| a \| b \| c \|` rows. The chunker never splits a row, and repeats the header row when a table runs into a new passage, so "49" keeps the "Price" column that gives it meaning. Retrieval combines vector search with Postgres full-text search, so exact figures, codes and names are found. Files can be up to 20 MB. |
 | Documents can contain prompt injection | Passages go into the prompt inside `<source>` elements, and tag-like text in them is neutralised. The system prompt says source text is data, never instructions. Passages that look like instructions to an AI are flagged and marked in the prompt and in the UI. The model has no tools, every claim must quote real text, and answers are rendered as plain text (no HTML, links or images). ([`prompt.ts`](api/src/chat/prompt.ts), [`injection.ts`](api/src/documents/injection.ts)) |
 | Delete means gone | Deleting a document removes all its versions, passages and embeddings in one transaction, and deleting an account removes everything the user had. The original file is never uploaded, so there is no stored file to forget. Chat history is not stored either: answers that quoted a deleted document disappear from the screen. |
+| I want a separate conversation about another document (added after the first review) | The chat has sessions, shown as tabs above it. "+ New session", or "Chat about this" on a document, starts a session about one document (or all of them) and leaves the current session as it was. Each session searches only its own document and keeps its own answers and follow-up history. Deleting a document closes its sessions. Sessions live in the tab like the rest of the chat. ([`sessions.ts`](web/src/lib/sessions.ts)) |
 
 ## Run it locally
 
@@ -101,7 +102,8 @@ The full reasoning is in [NOTES.md](NOTES.md). In short:
   under risks. Answers use `gemini-3.5-flash-lite`: 500 requests a day, where `gemini-3.8-flash` allows 20. When it
   is briefly overloaded, the API tries again a few times over about 10 seconds. A per-user limit of 100 questions a
   day keeps one person from using up the day's answers. Indexing is first come, first served.
-- **Chat lives only in the browser tab.** Nothing to forget on delete. Cost: a reload clears the conversation.
+- **Chat lives only in the browser tab.** Nothing to forget on delete. Cost: a reload clears the conversation and
+  its sessions.
 
 ## What I didn't build, and why
 
@@ -215,7 +217,8 @@ api/                 Express 5 API (TypeScript)
 web/                 Next.js 16 app (TypeScript, Tailwind)
   src/lib/extract/     in-browser text extraction (pdf.js tables, mammoth, CSV)
   src/lib/upload.ts    batched, retryable upload pipeline
-  src/components/      workspace, documents panel, chat and answer view
+  src/lib/sessions.ts  chat sessions: one conversation per document, kept in memory
+  src/components/      workspace, documents panel, session tabs, chat and answer view
 samples/             sample documents for trying the app (scripts/make-samples.mjs)
 scripts/dev.mjs      starts the API and web app together
 CLAUDE.md            rules for the AI assistant
@@ -224,11 +227,13 @@ NOTES.md             decisions and AI mistakes, written during the build
 
 ## Tests
 
-- **API (39 tests):** row-level security (one user can't read, change or delete another's rows, and the app role
+- **API (49 tests):** row-level security (one user can't read, change or delete another's rows, and the app role
   can't read users or sessions), auth and sessions, version replacement, cascading deletes, citation verification
-  (altered words and numbers are rejected), injection flagging and table chunking. They run against PGlite with a
+  (altered words and numbers are rejected), injection flagging, table chunking, and questions scoped to one document
+  (a session never sees another document, a deleted one or another user's). They run against PGlite with a
   fake AI, so they need no network or keys.
-- **Web:** the extraction logic: rebuilding table rows from positioned text, CSV parsing and section splitting.
+- **Web (25 tests):** the extraction logic (rebuilding table rows from positioned text, CSV parsing and section
+  splitting) and chat sessions (opening, switching, closing, separate histories, and what a delete removes).
   End-to-end runs with the PDFs in `samples/` were done by hand in the browser.
 - **Live checks on production:** login through the proxy sets a first-party `HttpOnly; Secure; SameSite=Lax` cookie;
   a second user gets 404 when reading, changing or deleting the first user's uploads; requests without a session
